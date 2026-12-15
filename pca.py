@@ -13,10 +13,9 @@ One row per cell; values are float64 PCA scores.
 
 Implementation notes
 --------------------
-- Genes are mean-centered (only) before PCA via sc.pp.pca(zero_center=True).
-  No per-gene variance scaling — matches scrapper/rapids-singlecell. If
-  alternative scaling is needed later, expose it as a new --pca_type variant
-  rather than as an independent flag.
+- Genes are mean-centered (only) before PCA via sc.pp.pca(zero_center=True),
+  as in scrapper/rapids-singlecell. --scale true also scales every gene to unit
+  variance first (sc.pp.scale, ddof=1, no clipping).
 
 --solver randomized on sparse input was silently ignored (measured 2026-08-15)
 -----------------------------------------------------------------------------
@@ -131,6 +130,10 @@ def parse_args():
     p.add_argument("--dtype", type=str, default="input",
                    choices=["input", "float32", "float64"],
                    help="cast the matrix before PCA (input = leave as read)")
+    # Scaling without centring keeps X sparse; the PCA centres, so the result is the PCA of
+    # z-scored genes (unit variance, ddof=1, no clipping), what brisc's --scale true computes.
+    p.add_argument("--scale", type=str, required=True, choices=["true", "false"],
+                   help="scale every gene to unit variance before PCA (false: centre only)")
     p.add_argument("--blas_threads", type=int, default=0,
                    help="BLAS threads (0 = inherit OMP_NUM_THREADS)")
     p.add_argument("--n_components", type=int, required=True,
@@ -202,6 +205,8 @@ def run_pca(adata, args):
     if limits:
         print(f"  blas threads limited to {limits} "
               f"(OMP_NUM_THREADS was {os.environ.get('OMP_NUM_THREADS', 'unset')})")
+    if args.scale == "true":
+        sc.pp.scale(adata, zero_center=False, max_value=None)
     with threadpool_limits(limits=limits):
       sc.pp.pca(
         adata,
@@ -245,7 +250,7 @@ def main():
     args = parse_args()
     validate_args(args)
     print(f"Full command: {' '.join(sys.argv)}")
-    for k in ("output_dir", "name", "normalized_selected_h5", "solver", "n_components", "random_seed"):
+    for k in ("output_dir", "name", "normalized_selected_h5", "solver", "n_components", "random_seed", "scale"):
         print(f"  {k}: {getattr(args, k)}")
 
     Path(args.output_dir).mkdir(parents=True, exist_ok=True)

@@ -17,8 +17,18 @@ def _adata(seed=0, n=300, g=40):
     return ad.AnnData(X=X.astype(np.float64))
 
 
-def _args(solver, seed):
-    return SimpleNamespace(solver=solver, n_components=5, random_seed=seed, blas_threads=0)
+def _args(solver, seed, scale="false"):
+    return SimpleNamespace(solver=solver, n_components=5, random_seed=seed, blas_threads=0, scale=scale)
+
+
+def test_scale_is_pca_of_unit_variance_genes():
+    a = _adata()
+    z = _adata()
+    X = z.X.toarray() if hasattr(z.X, "toarray") else np.asarray(z.X)
+    z.X = X / X.std(axis=0, ddof=1)
+    emb_s, *_ = run_pca(a, _args("covariance_eigh", None, scale="true"))
+    emb_z, *_ = run_pca(z, _args("covariance_eigh", None))
+    np.testing.assert_allclose(np.abs(emb_s), np.abs(emb_z), rtol=1e-4, atol=1e-4)
 
 
 def test_covariance_eigh_matches_arpack():

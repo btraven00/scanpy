@@ -23,6 +23,7 @@ pixi run python pca.py \
   --selected.genes <selected.genes.gz> \
   --solver <arpack|randomized|full|covariance_eigh> \
   --n_components <int> \
+  --scale <true|false> \
   --random_seed <int>      # arpack and randomized only (rejected for full, covariance_eigh)
 ```
 
