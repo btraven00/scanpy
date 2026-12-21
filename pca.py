@@ -93,7 +93,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return (
         cli.schema("src/common/schema/PCA.json")
         .params(
-            solver=cli.param(str, choices=["arpack", "randomized", "full"]),
+            # Required unless --chunked, where it is refused (validate_args).
+            solver=cli.param(str, choices=["arpack", "randomized", "full"], default=None),
+            # IncrementalPCA over row chunks (issue #22). obkit reads a bare
+            # --chunked and --chunked true/True as on, --chunked false/False as
+            # off; omitting the flag is off.
+            chunked=cli.param(bool, default=False),
+            chunk_size=cli.param(int, default=None),
             # Dense vs sparse is its own axis, not a side effect of the solver: the
             # paper contrasts the two, and only the dense path puts real work through
             # BLAS-3. Materialised in the loader so peak RSS reflects the format under
@@ -143,8 +149,9 @@ def run_pca(adata, args):
     # Chunked mode triggers IncrementalPCA. It is most effective with backed
     # AnnData; for in-memory data it provides no memory benefit and is slower.
     # Sparse inputs get densified per chunk during partial_fit.
-    #chunked = args.chunked == "true"
-    chunked = False
+    # ponytail: X is still fully in memory, so this measures the algorithm, not
+    # out-of-core RSS; read backed in load_matrix if that is ever the question.
+    chunked = args.chunked
 
     limits = args.blas_threads if args.blas_threads > 0 else None
     if limits:
@@ -169,24 +176,25 @@ def run_pca(adata, args):
 
 
 def validate_args(args):
-    #chunked = args.chunked == "true"
-    chunked = False
-
-    if chunked:
+    if args.chunked:
         if args.chunk_size is None:
-            sys.exit("error: --chunk_size is required when --chunked=true")
+            sys.exit("error: --chunk_size is required with --chunked")
         if args.solver is not None:
-            sys.exit("error: --solver must not be set when --chunked=true (IncrementalPCA ignores it)")
+            sys.exit("error: --solver must not be set with --chunked (IncrementalPCA ignores it)")
+        if args.chunk_size < args.n_components:
+            sys.exit(f"error: --chunk_size ({args.chunk_size}) must be >= "
+                     f"--n_components ({args.n_components})")
     else:
         if args.chunk_size is not None:
-            sys.exit("error: --chunk_size must not be set when --chunked=false")
+            sys.exit("error: --chunk_size must not be set without --chunked")
         if args.solver is None:
-            sys.exit("error: --solver is required when --chunked=false")
+            sys.exit("error: --solver is required without --chunked")
 
 
 
 def main():
     args = parse_args()
+    validate_args(args)
     print(f"Full command: {' '.join(sys.argv)}")
     for k, v in vars(args).items():
         if k not in ("outputs", "from_files"):
