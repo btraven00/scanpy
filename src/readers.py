@@ -1,9 +1,11 @@
 """Readers for artifacts produced by this module, conforming to the omni-scrna spec."""
 
+import tempfile
 from pathlib import Path
 
 import h5py
 import scipy.sparse as sp
+from anndata.io import sparse_dataset
 
 
 def _read_csr(grp, shape):
@@ -26,3 +28,33 @@ def read_neighbors(path):
         distances = _read_csr(h5, (n, n))
         connectivities = _read_csr(h5["connectivities"], (n, n))
     return distances, connectivities, cell_ids
+
+
+# TODO: move to boilerplate (common code); every Python module reads this file.
+def open_backed_matrix(path):
+    """Open a {name}_normalized_selected.h5 (or any /matrix in the same layout)
+    without reading it: returns (X, cell_ids, gene_ids), X a cells x genes
+    anndata CSRDataset whose row slices are read from disk on demand.
+
+    The file stores genes x cells compressed by cell (10x layout), which is
+    cells x genes CSR as it stands. anndata only needs to be told so: a
+    stub HDF5 file links to the three arrays and carries the attrs.
+    """
+    path = Path(path).resolve()
+    with h5py.File(path, "r") as h5:
+        m = h5["matrix"]
+        n_genes, n_cells = (int(x) for x in m["shape"][:])
+        cell_ids = m["barcodes"][:].astype(str)
+        gene_ids = m["genes"][:].astype(str)
+    # A real (few-KB) temp file, unlinked at once. NOT driver="core": an external
+    # link opens its target with the parent's driver, and core reads the whole
+    # target file into RAM (measured: +1.2 GB on a 1.16 GB matrix).
+    with tempfile.NamedTemporaryFile(suffix=".h5") as tmp:
+        wrap = h5py.File(tmp.name, "w")
+    g = wrap.create_group("X")
+    for k in ("data", "indices", "indptr"):
+        g[k] = h5py.ExternalLink(str(path), f"/matrix/{k}")
+    g.attrs["encoding-type"] = "csr_matrix"
+    g.attrs["encoding-version"] = "0.1.0"
+    g.attrs["shape"] = (n_cells, n_genes)
+    return sparse_dataset(g), cell_ids, gene_ids

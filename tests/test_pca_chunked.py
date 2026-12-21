@@ -3,14 +3,21 @@ mode really runs IncrementalPCA."""
 
 import types
 
+import h5py
+import scipy.sparse as sp
 import anndata as ad
 import numpy as np
 import pytest
 
 import pca
+from readers import open_backed_matrix
 
-BASE = ["--normalized_selected_h5", __file__, "--dense", "False", "--dtype", "input",
+BASE = ["--normalized_selected_h5", __file__,
         "--blas_threads", "0", "--n_components", "5", "--random_seed", "0"]
+MEM = ["--dense", "False", "--dtype", "input"]
+EXACT = ["--solver", "arpack", *MEM]
+CHUNKED = ["--chunked", "--chunk_size", "50"]
+DISK = [*CHUNKED, "--loader", "disk"]
 
 
 def parse(*extra):
@@ -23,21 +30,36 @@ def parse(*extra):
 def test_chunked_on(flag):
     args = parse(*flag, "--chunk_size", "50")
     assert args.chunked is True and args.chunk_size == 50 and args.solver is None
+    assert args.loader == "disk"                  # implied by --chunked
 
 
 @pytest.mark.parametrize("flag", [[], ["--chunked", "false"], ["--chunked", "False"]])
 def test_chunked_off(flag):
-    assert parse(*flag, "--solver", "arpack").chunked is False
+    args = parse(*flag, *EXACT)
+    assert args.chunked is False and args.loader == "memory"
+
+
+def test_explicit_loader():
+    assert parse(*DISK).loader == "disk"
+    assert parse(*CHUNKED, "--loader", "memory", *MEM).loader == "memory"
 
 
 @pytest.mark.parametrize("extra", [
-    ["--chunked"],                                             # no chunk_size
-    ["--chunked", "--chunk_size", "50", "--solver", "arpack"],  # solver ignored
-    ["--chunked", "--chunk_size", "4"],                        # < n_components
-    ["--solver", "arpack", "--chunk_size", "50"],              # chunk_size unused
-    ["--chunked", "False", "--chunk_size", "50", "--solver", "arpack"],
-    [],                                                        # no solver
+    ["--chunked"],                                # no chunk_size
+    [*CHUNKED, *EXACT],                           # solver with chunked
+    [*CHUNKED, "--loader", "memory"],             # memory loader: dense/dtype missing
+    [*CHUNKED, *MEM],                             # implied disk: no dense/dtype
+    [*DISK, "--dense", "False"],                  # disk: no dense
+    [*DISK, "--dtype", "input"],                  # disk: no cast
+    [*EXACT, "--loader", "disk"],                 # disk needs chunked
+    ["--chunked", "--chunk_size", "4"],           # < n_components
+    [*EXACT, "--chunk_size", "50"],               # chunk_size unused
+    ["--chunked", "False", "--chunk_size", "50", *EXACT],
+    MEM,                                          # no solver
+    EXACT[:2] + EXACT[4:],                        # no dense
+    EXACT[:4],                                    # no dtype
     ["--chunked", "maybe", "--chunk_size", "50"],
+    [*CHUNKED, "--loader", "tape"],
 ])
 def test_rejected(extra):
     with pytest.raises(SystemExit):
@@ -54,3 +76,17 @@ def test_chunked_matches_exact_pca():
     exact, inc = run(solver="arpack"), run(chunked=True, chunk_size=50)
     # same subspace up to sign
     assert np.allclose(np.abs(np.corrcoef(exact.T, inc.T)[:5, 5:].diagonal()), 1, atol=1e-3)
+
+
+def test_backed_matrix_is_lazy_and_equal(tmp_path):
+    X = sp.random(40, 7, density=0.3, format="csr", random_state=0)  # cells x genes
+    with h5py.File(tmp_path / "m.h5", "w") as f:
+        g = f.create_group("matrix")
+        g["data"], g["indices"], g["indptr"] = X.data, X.indices.astype("uint32"), X.indptr
+        g["shape"] = np.array([7, 40], dtype="uint32")                # genes x cells
+        g["genes"] = np.array([f"g{i}" for i in range(7)], dtype="S")
+        g["barcodes"] = np.array([f"c{i}" for i in range(40)], dtype="S")
+    B, cells, genes = open_backed_matrix(tmp_path / "m.h5")
+    assert not sp.issparse(B) and B.shape == (40, 7)                  # nothing read yet
+    assert list(cells[:2]) == ["c0", "c1"] and list(genes[:2]) == ["g0", "g1"]
+    np.testing.assert_array_equal(B[10:25].toarray(), X[10:25].toarray())

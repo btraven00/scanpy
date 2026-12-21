@@ -86,6 +86,7 @@ from obkit import cli
 from obkit.logger import init_logger, phase
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))  # module-local writers
+from readers import open_backed_matrix  # noqa: E402
 from writers import Embedding, Loadings, write_embeddings, write_loadings  # noqa: E402
 
 
@@ -93,23 +94,30 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return (
         cli.schema("src/common/schema/PCA.json")
         .params(
-            # Required unless --chunked, where it is refused (validate_args).
+            # Which of solver / dense / dtype / chunk_size must or must not be
+            # given depends on --chunked and --loader; see validate_args.
             solver=cli.param(str, choices=["arpack", "randomized", "full"], default=None),
             # IncrementalPCA over row chunks (issue #22). obkit reads a bare
             # --chunked and --chunked true/True as on, --chunked false/False as
             # off; omitting the flag is off.
             chunked=cli.param(bool, default=False),
             chunk_size=cli.param(int, default=None),
+            # memory: read the whole matrix (the only option for a one-shot solver).
+            # disk: hand scanpy a backed matrix and read rows chunk by chunk, so
+            # peak RSS is set by --chunk_size, not by the dataset. Omitted, it
+            # follows --chunked: disk when chunked, memory otherwise. An explicit
+            # --chunked --loader memory isolates the algorithm from the I/O.
+            loader=cli.param(str, choices=["memory", "disk"], default=None),
             # Dense vs sparse is its own axis, not a side effect of the solver: the
             # paper contrasts the two, and only the dense path puts real work through
             # BLAS-3. Materialised in the loader so peak RSS reflects the format under
             # test instead of holding a sparse and a dense copy at once.
-            dense=bool,
+            dense=cli.param(bool, default=None),
             # Compute precision. The FEAT matrix arrives float64 (R numeric), so this
             # module computes in float64 today; scanpy's own dtype argument sets the
             # dtype of the *result*, not of the computation, so it cannot isolate this.
             # "input" leaves the matrix as read.
-            dtype=cli.param(str, choices=["input", "float32", "float64"]),
+            dtype=cli.param(str, choices=["input", "float32", "float64"], default=None),
             # Snakemake exports OMP_NUM_THREADS = <rule threads> (default 1), pinning
             # the BLAS to one thread whichever implementation is linked. 0 = inherit.
             blas_threads=int,
@@ -149,8 +157,8 @@ def run_pca(adata, args):
     # Chunked mode triggers IncrementalPCA. It is most effective with backed
     # AnnData; for in-memory data it provides no memory benefit and is slower.
     # Sparse inputs get densified per chunk during partial_fit.
-    # ponytail: X is still fully in memory, so this measures the algorithm, not
-    # out-of-core RSS; read backed in load_matrix if that is ever the question.
+    # With --loader disk, X is backed (readers.open_backed_matrix) and only
+    # one chunk is in memory at a time.
     chunked = args.chunked
 
     limits = args.blas_threads if args.blas_threads > 0 else None
@@ -176,20 +184,32 @@ def run_pca(adata, args):
 
 
 def validate_args(args):
-    if args.chunked:
-        if args.chunk_size is None:
-            sys.exit("error: --chunk_size is required with --chunked")
-        if args.solver is not None:
-            sys.exit("error: --solver must not be set with --chunked (IncrementalPCA ignores it)")
-        if args.chunk_size < args.n_components:
-            sys.exit(f"error: --chunk_size ({args.chunk_size}) must be >= "
-                     f"--n_components ({args.n_components})")
-    else:
-        if args.chunk_size is not None:
-            sys.exit("error: --chunk_size must not be set without --chunked")
-        if args.solver is None:
-            sys.exit("error: --solver is required without --chunked")
+    """Every flag is either required or refused, never silently ignored:
 
+        solver       required unless --chunked      (IncrementalPCA has none)
+        chunk_size   required iff --chunked
+        loader       optional: disk with --chunked, memory without
+        dense, dtype required iff loader is memory  (both materialise the matrix)
+        --loader disk needs --chunked               (one-shot solvers need all of X)
+
+    Resolves args.loader in place.
+    """
+    if args.loader is None:
+        args.loader = "disk" if args.chunked else "memory"
+    def need(name, wanted, why):
+        if (getattr(args, name) is not None) != wanted:
+            sys.exit(f"error: --{name} {'is required' if wanted else 'must not be set'} {why}")
+
+    disk = args.loader == "disk"
+    if disk and not args.chunked:
+        sys.exit("error: --loader disk needs --chunked")
+    need("solver", not args.chunked, "with --chunked" if args.chunked else "without --chunked")
+    need("chunk_size", args.chunked, "with --chunked" if args.chunked else "without --chunked")
+    for name in ("dense", "dtype"):
+        need(name, not disk, f"with --loader {args.loader}")
+    if args.chunked and args.chunk_size < args.n_components:
+        sys.exit(f"error: --chunk_size ({args.chunk_size}) must be >= "
+                 f"--n_components ({args.n_components})")
 
 
 def main():
@@ -211,9 +231,14 @@ def main():
             raise SystemExit("--solver full is dense-only (sklearn refuses sparse "
                              "input); pass --dense rather than let scanpy "
                              "silently substitute another solver")
-        adata = load_matrix(args.normalized_selected_h5, dense=args.dense)
-        if args.dtype != "input":
-            adata.X = adata.X.astype(args.dtype)
+        if args.loader == "disk":
+            X, cell_ids, gene_ids = open_backed_matrix(args.normalized_selected_h5)
+            adata = ad.AnnData(X=X)
+            adata.obs_names, adata.var_names = cell_ids, gene_ids
+        else:
+            adata = load_matrix(args.normalized_selected_h5, dense=args.dense)
+            if args.dtype != "input":
+                adata.X = adata.X.astype(args.dtype)
         print(f"  compute dtype: {adata.X.dtype}")
         attrs["n_cells"] = adata.n_obs
         attrs["n_genes"] = adata.n_vars
@@ -224,6 +249,7 @@ def main():
     with phase("pca") as attrs:
         embedding, loadings, variance, variance_ratio = run_pca(adata, args)
         attrs["solver"] = args.solver or "chunked"
+        attrs["loader"] = args.loader
         attrs["n_components"] = args.n_components
     print(f"  embedding: {embedding.shape}, loadings: {loadings.shape}")
 

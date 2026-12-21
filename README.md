@@ -16,17 +16,66 @@ pixi run check
 ### PCA
 
 ```sh
+# one-shot solver, matrix in memory
 pixi run python pca.py \
-  --output_dir <dir> \
-  --name <name> \
-  --normalized.h5 <normalized.h5> \
-  --selected.genes <selected.genes.gz> \
-  --solver <arpack|randomized> \
-  --n_components <int> \
-  --random_seed <int>
+  --normalized_selected_h5 <FEAT output .h5> \
+  --output embedding_tsv=<path> --output loadings_tsv=<path> \
+  --n_components 50 --random_seed 0 --blas_threads 0 \
+  --solver arpack --dense False --dtype input
+
+# IncrementalPCA, matrix read from disk chunk by chunk
+pixi run python pca.py \
+  --normalized_selected_h5 <FEAT output .h5> \
+  --output embedding_tsv=<path> --output loadings_tsv=<path> \
+  --n_components 50 --random_seed 0 --blas_threads 0 \
+  --chunked --chunk_size 5000
 ```
 
-Output: `<output_dir>/<name>_<solver>_n_<n_components>.h5` — see [`docs/pca_output.md`](docs/pca_output.md) for the full format spec.
+Always required:
+
+| flag | value | meaning |
+|---|---|---|
+| `--normalized_selected_h5` | path | cells x genes matrix from the FEAT stage |
+| `--output ID=PATH` | `embedding_tsv`, `loadings_tsv` | where to write each output |
+| `--n_components` | int | number of PCs |
+| `--random_seed` | int | passed to scanpy; no effect on `arpack`+sparse, `full`, or `--chunked` |
+| `--blas_threads` | int | BLAS thread cap; `0` inherits the environment |
+
+Mode flags. Each is either **required** or **refused** depending on the mode,
+never silently ignored; a wrong combination exits with an error naming the flag.
+
+| flag | value | one-shot (default) | `--chunked` (loader `disk`) | `--chunked --loader memory` |
+|---|---|---|---|---|
+| `--chunked` | bool, default off | – | on | on |
+| `--loader` | `memory` \| `disk` | `memory` (`disk` refused) | `disk` (implied) | explicit |
+| `--solver` | `arpack` \| `randomized` \| `full` | required | refused | refused |
+| `--chunk_size` | int, >= `--n_components` | refused | required | required |
+| `--dense` | bool | required | refused | required |
+| `--dtype` | `input` \| `float32` \| `float64` | required | refused | required |
+
+- **`--chunked`** runs scanpy's `IncrementalPCA` path over row chunks of
+  `--chunk_size` cells. Booleans follow omnibenchmark's spelling: a bare
+  `--chunked`, `--chunked true` and `--chunked True` are on; omitting the flag,
+  `--chunked false` and `--chunked False` are off; anything else is an error.
+  The result is an approximation: leading PCs match the exact solvers, trailing
+  ones drift (on tenx-0005k with 10 PCs, PC1-8 agree with `arpack` at |r| >= 0.98,
+  PC9-10 at about 0.6).
+- **`--loader`** says where the matrix lives during PCA. `memory` reads it whole.
+  `disk` gives scanpy a backed matrix (`readers.open_backed_matrix`) so only one
+  chunk is in memory at a time; peak memory then follows `--chunk_size`, not the
+  number of cells. Omitted, it is `disk` with `--chunked` and `memory` without.
+  `--chunked --loader memory` gives byte-identical output and exists to
+  separate the cost of the algorithm from the cost of the I/O. Measured on
+  hao2021 (156,656 x 2000, 10 PCs), peak RSS: `memory` 2.24 GB; `disk` 1.13 GB
+  at `--chunk_size 5000` and 0.57 GB at `--chunk_size 1000`.
+- **`--dense`** / **`--dtype`** materialise or cast the whole matrix, so they only
+  exist for the `memory` loader. `--solver full` needs `--dense`.
+- **`--solver randomized`** is coerced to `arpack` by scanpy on sparse input; pass
+  `--dense` to get a real randomized solver (see the note at the top of `pca.py`).
+- If `n_cells % chunk_size` leaves a last chunk smaller than `--n_components`,
+  sklearn rejects that chunk; pick a chunk size that avoids it.
+
+Outputs: `embedding_tsv` (`cell_id`, `PC1`..`PCn`) and `loadings_tsv`.
 
 #### Validation
 
@@ -36,6 +85,14 @@ pixi run validate <output_dir>/<name>_pca.h5
 ```
 
 Exit codes: `0` = valid, `1` = validation failure, `2` = IO / usage error.
+
+## Tests
+
+```sh
+pixi run -e test test
+```
+
+CI runs the same command on every pull request (`.github/workflows/test.yml`).
 
 ## Conda environment export
 
