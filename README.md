@@ -1,6 +1,8 @@
 # Scanpy
 
-Scanpy-backed PCA module for omnibenchmark scRNA pipelines.
+Scanpy-backed module for omnibenchmark scRNA pipelines. Entrypoints (see
+`omnibenchmark.yaml`): `normalize`, `feat-select`, `pca`, `knn`, `cluster`. Only
+`pca` is documented here so far.
 
 ## Setup
 
@@ -75,16 +77,17 @@ never silently ignored; a wrong combination exits with an error naming the flag.
 - If `n_cells % chunk_size` leaves a last chunk smaller than `--n_components`,
   sklearn rejects that chunk; pick a chunk size that avoids it.
 
-Outputs: `embedding_tsv` (`cell_id`, `PC1`..`PCn`) and `loadings_tsv`.
+Outputs: `embedding_tsv` (`cell_id`, `PC1`..`PCn`) and `loadings_tsv` (`gene_id`,
+`PC1`..`PCn`); format in [`docs/pca_output.md`](docs/pca_output.md).
 
 #### Validation
 
-
 ```sh
-pixi run validate <output_dir>/<name>_pca.h5
+pixi run validate <embedding.tsv> <loadings.tsv>
 ```
 
-Exit codes: `0` = valid, `1` = validation failure, `2` = IO / usage error.
+Checks both PCA outputs against [`docs/pca_output.md`](docs/pca_output.md).
+Exit codes: `0` = valid, `1` = validation failure, `2` = usage / file not found.
 
 ## Tests
 

@@ -9,6 +9,8 @@ import anndata as ad
 import numpy as np
 import pytest
 
+import sys
+
 import pca
 from readers import open_backed_matrix
 
@@ -90,3 +92,25 @@ def test_backed_matrix_is_lazy_and_equal(tmp_path):
     assert not sp.issparse(B) and B.shape == (40, 7)                  # nothing read yet
     assert list(cells[:2]) == ["c0", "c1"] and list(genes[:2]) == ["g0", "g1"]
     np.testing.assert_array_equal(B[10:25].toarray(), X[10:25].toarray())
+
+
+@pytest.mark.parametrize("mode", [EXACT, CHUNKED])
+def test_end_to_end_outputs_validate(tmp_path, monkeypatch, mode):
+    sys.path.insert(0, str(pca.Path(pca.__file__).parent / "validators"))
+    from pca_output import validate
+
+    rng = np.random.default_rng(0)
+    X = sp.csr_matrix(rng.poisson(1.0, size=(120, 30)).astype(float))  # cells x genes
+    with h5py.File(tmp_path / "m.h5", "w") as f:
+        g = f.create_group("matrix")
+        g["data"], g["indices"], g["indptr"] = X.data, X.indices.astype("uint32"), X.indptr
+        g["shape"] = np.array([30, 120], dtype="uint32")
+        g["genes"] = np.array([f"g{i}" for i in range(30)], dtype="S")
+        g["barcodes"] = np.array([f"c{i}" for i in range(120)], dtype="S")
+    e, l = tmp_path / "e.tsv", tmp_path / "l.tsv"
+    monkeypatch.setattr(sys, "argv", [
+        "pca.py", "--normalized_selected_h5", str(tmp_path / "m.h5"), *BASE[2:], *mode,
+        "--output", f"embedding_tsv={e}", "--output", f"loadings_tsv={l}"])
+    pca.main()
+    assert validate(e, l) == []
+    assert validate(l, e) != []            # swapped: wrong id columns
