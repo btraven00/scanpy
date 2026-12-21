@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Validate the two PCA outputs (see docs/pca_output.md).
+Validate the two PCA outputs (format in the README).
 
 Usage
 -----

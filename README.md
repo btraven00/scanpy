@@ -77,8 +77,10 @@ never silently ignored; a wrong combination exits with an error naming the flag.
 - If `n_cells % chunk_size` leaves a last chunk smaller than `--n_components`,
   sklearn rejects that chunk; pick a chunk size that avoids it.
 
-Outputs: `embedding_tsv` (`cell_id`, `PC1`..`PCn`) and `loadings_tsv` (`gene_id`,
-`PC1`..`PCn`); format in [`docs/pca_output.md`](docs/pca_output.md).
+Outputs, both tab-separated with a header row: `embedding_tsv` (`cell_id`,
+`PC1`..`PCn`, one row per cell) and `loadings_tsv` (`gene_id`, `PC1`..`PCn`, one
+row per input gene). Genes are mean-centred before PCA, not scaled. Explained
+variance is not written.
 
 #### Validation
 
@@ -86,7 +88,8 @@ Outputs: `embedding_tsv` (`cell_id`, `PC1`..`PCn`) and `loadings_tsv` (`gene_id`
 pixi run validate <embedding.tsv> <loadings.tsv>
 ```
 
-Checks both PCA outputs against [`docs/pca_output.md`](docs/pca_output.md).
+Checks both PCA outputs: id column names, `PC1`..`PCn` headers, unique ids,
+finite numeric values, and the same number of PCs in both files.
 Exit codes: `0` = valid, `1` = validation failure, `2` = usage / file not found.
 
 ## Tests
