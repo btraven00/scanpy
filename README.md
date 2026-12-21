@@ -63,7 +63,7 @@ never silently ignored; a wrong combination exits with an error naming the flag.
   ones drift (on tenx-0005k with 10 PCs, PC1-8 agree with `arpack` at |r| >= 0.98,
   PC9-10 at about 0.6).
 - **`--loader`** says where the matrix lives during PCA. `memory` reads it whole.
-  `disk` gives scanpy a backed matrix (`readers.open_backed_matrix`) so only one
+  `disk` gives scanpy a backed matrix (`readers.load_matrix_disk_backed`) so only one
   chunk is in memory at a time; peak memory then follows `--chunk_size`, not the
   number of cells. Omitted, it is `disk` with `--chunked` and `memory` without.
   `--chunked --loader memory` gives byte-identical output and exists to
@@ -74,8 +74,8 @@ never silently ignored; a wrong combination exits with an error naming the flag.
   exist for the `memory` loader. `--solver full` needs `--dense`.
 - **`--solver randomized`** is coerced to `arpack` by scanpy on sparse input; pass
   `--dense` to get a real randomized solver (see the note at the top of `pca.py`).
-- If `n_cells % chunk_size` leaves a last chunk smaller than `--n_components`,
-  sklearn rejects that chunk; pick a chunk size that avoids it.
+- `--chunk_size` must be at least `--n_components` (sklearn needs that of the
+  first chunk); a shorter last chunk is fine.
 
 Outputs, both tab-separated with a header row: `embedding_tsv` (`cell_id`,
 `PC1`..`PCn`, one row per cell) and `loadings_tsv` (`gene_id`, `PC1`..`PCn`, one
@@ -91,7 +91,15 @@ Output validators live with the plan, not here:
 pixi run -e test test
 ```
 
-CI runs the same command on every pull request (`.github/workflows/test.yml`).
+```sh
+pixi run -e test plan-validators
+```
+
+runs `pca.py` on a tiny matrix (one-shot and chunked) and checks the outputs with
+the plan's own validators, cloned from the benchmark named in
+`omnibenchmark.yaml`. Pass a local plan checkout as an argument to skip the clone.
+
+CI runs both on every pull request (`.github/workflows/test.yml`).
 
 ## Conda environment export
 

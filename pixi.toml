@@ -34,9 +34,12 @@ sync = "sh -c 'curl -fsSL https://raw.githubusercontent.com/omni-scrna/boilerpla
 # test feature layers pytest onto the default runtime env
 [feature.test.dependencies]
 pytest = ">=8"
+pyyaml = ">=6"
+r-base = "*"   # the plan's PCA validators are R scripts
 
 [feature.test.tasks]
 test = "pytest"
+plan-validators = "python ci/plan_validators.py"
 
 [environments]
 dev = { features = ["dev"], no-default-feature = true }

@@ -12,7 +12,7 @@ import pytest
 import sys
 
 import pca
-from readers import open_backed_matrix
+from readers import load_matrix_disk_backed
 
 BASE = ["--normalized_selected_h5", __file__,
         "--blas_threads", "0", "--n_components", "5", "--random_seed", "0"]
@@ -88,9 +88,10 @@ def test_backed_matrix_is_lazy_and_equal(tmp_path):
         g["shape"] = np.array([7, 40], dtype="uint32")                # genes x cells
         g["genes"] = np.array([f"g{i}" for i in range(7)], dtype="S")
         g["barcodes"] = np.array([f"c{i}" for i in range(40)], dtype="S")
-    B, cells, genes = open_backed_matrix(tmp_path / "m.h5")
+    adata = load_matrix_disk_backed(tmp_path / "m.h5")
+    B = adata.X
     assert not sp.issparse(B) and B.shape == (40, 7)                  # nothing read yet
-    assert list(cells[:2]) == ["c0", "c1"] and list(genes[:2]) == ["g0", "g1"]
+    assert list(adata.obs_names[:2]) == ["c0", "c1"] and list(adata.var_names[:2]) == ["g0", "g1"]
     np.testing.assert_array_equal(B[10:25].toarray(), X[10:25].toarray())
 
 

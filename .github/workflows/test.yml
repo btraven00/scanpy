@@ -17,3 +17,5 @@ jobs:
           # resolve from pixi.toml: the committed lock is not kept in step with it
           locked: false
       - run: pixi run -e test test
+      # outputs of a real pca.py run, checked by the plan's own validators
+      - run: pixi run -e test plan-validators

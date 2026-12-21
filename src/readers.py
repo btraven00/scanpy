@@ -5,6 +5,7 @@ from pathlib import Path
 
 import h5py
 import scipy.sparse as sp
+import anndata as ad
 from anndata.io import sparse_dataset
 
 
@@ -31,10 +32,10 @@ def read_neighbors(path):
 
 
 # TODO: move to boilerplate (common code); every Python module reads this file.
-def open_backed_matrix(path):
+def load_matrix_disk_backed(path):
     """Open a {name}_normalized_selected.h5 (or any /matrix in the same layout)
-    without reading it: returns (X, cell_ids, gene_ids), X a cells x genes
-    anndata CSRDataset whose row slices are read from disk on demand.
+    without reading it: returns a cells x genes AnnData, like pca.load_matrix_in_memory,
+    whose X is an anndata CSRDataset; row slices are read from disk on demand.
 
     The file stores genes x cells compressed by cell (10x layout), which is
     cells x genes CSR as it stands. anndata only needs to be told so: a
@@ -57,4 +58,6 @@ def open_backed_matrix(path):
     g.attrs["encoding-type"] = "csr_matrix"
     g.attrs["encoding-version"] = "0.1.0"
     g.attrs["shape"] = (n_cells, n_genes)
-    return sparse_dataset(g), cell_ids, gene_ids
+    adata = ad.AnnData(X=sparse_dataset(g))
+    adata.obs_names, adata.var_names = cell_ids, gene_ids
+    return adata

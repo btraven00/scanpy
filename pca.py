@@ -21,7 +21,7 @@ Implementation notes
 
 --solver randomized IS SILENTLY IGNORED (measured 2026-08-15)
 ------------------------------------------------------------
-This module always feeds sc.pp.pca a SPARSE matrix (load_matrix returns CSR),
+This module always feeds sc.pp.pca a SPARSE matrix (load_matrix_in_memory returns CSR),
 and sklearn's PCA accepts only {'arpack', 'covariance_eigh'} for sparse input.
 scanpy therefore coerces svd_solver='randomized' to 'arpack' and warns:
 
@@ -86,7 +86,7 @@ from obkit import cli
 from obkit.logger import init_logger, phase
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))  # module-local writers
-from readers import open_backed_matrix  # noqa: E402
+from readers import load_matrix_disk_backed  # noqa: E402
 from writers import Embedding, Loadings, write_embeddings, write_loadings  # noqa: E402
 
 
@@ -131,7 +131,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
 
 
-def load_matrix(h5_path, dense=False):
+def load_matrix_in_memory(h5_path, dense=False):
     with h5py.File(h5_path, "r") as h5:
         g = h5["matrix"]
         data = g["data"][:]
@@ -157,7 +157,7 @@ def run_pca(adata, args):
     # Chunked mode triggers IncrementalPCA. It is most effective with backed
     # AnnData; for in-memory data it provides no memory benefit and is slower.
     # Sparse inputs get densified per chunk during partial_fit.
-    # With --loader disk, X is backed (readers.open_backed_matrix) and only
+    # With --loader disk, X is backed (readers.load_matrix_disk_backed) and only
     # one chunk is in memory at a time.
     chunked = args.chunked
 
@@ -232,11 +232,9 @@ def main():
                              "input); pass --dense rather than let scanpy "
                              "silently substitute another solver")
         if args.loader == "disk":
-            X, cell_ids, gene_ids = open_backed_matrix(args.normalized_selected_h5)
-            adata = ad.AnnData(X=X)
-            adata.obs_names, adata.var_names = cell_ids, gene_ids
+            adata = load_matrix_disk_backed(args.normalized_selected_h5)
         else:
-            adata = load_matrix(args.normalized_selected_h5, dense=args.dense)
+            adata = load_matrix_in_memory(args.normalized_selected_h5, dense=args.dense)
             if args.dtype != "input":
                 adata.X = adata.X.astype(args.dtype)
         print(f"  compute dtype: {adata.X.dtype}")
