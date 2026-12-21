@@ -82,15 +82,8 @@ Outputs, both tab-separated with a header row: `embedding_tsv` (`cell_id`,
 row per input gene). Genes are mean-centred before PCA, not scaled. Explained
 variance is not written.
 
-#### Validation
-
-```sh
-pixi run validate <embedding.tsv> <loadings.tsv>
-```
-
-Checks both PCA outputs: id column names, `PC1`..`PCn` headers, unique ids,
-finite numeric values, and the same number of PCs in both files.
-Exit codes: `0` = valid, `1` = validation failure, `2` = usage / file not found.
+Output validators live with the plan, not here:
+[`split-stages-plan/validators/PCA`](https://github.com/omni-scrna/split-stages-plan/tree/main/validators/PCA).
 
 ## Tests
 

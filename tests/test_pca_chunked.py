@@ -95,10 +95,7 @@ def test_backed_matrix_is_lazy_and_equal(tmp_path):
 
 
 @pytest.mark.parametrize("mode", [EXACT, CHUNKED])
-def test_end_to_end_outputs_validate(tmp_path, monkeypatch, mode):
-    sys.path.insert(0, str(pca.Path(pca.__file__).parent / "validators"))
-    from pca_output import validate
-
+def test_end_to_end(tmp_path, monkeypatch, mode):
     rng = np.random.default_rng(0)
     X = sp.csr_matrix(rng.poisson(1.0, size=(120, 30)).astype(float))  # cells x genes
     with h5py.File(tmp_path / "m.h5", "w") as f:
@@ -112,5 +109,8 @@ def test_end_to_end_outputs_validate(tmp_path, monkeypatch, mode):
         "pca.py", "--normalized_selected_h5", str(tmp_path / "m.h5"), *BASE[2:], *mode,
         "--output", f"embedding_tsv={e}", "--output", f"loadings_tsv={l}"])
     pca.main()
-    assert validate(e, l) == []
-    assert validate(l, e) != []            # swapped: wrong id columns
+    pcs = [f"PC{i + 1}" for i in range(5)]
+    for path, id_col, n in ((e, "cell_id", 120), (l, "gene_id", 30)):
+        rows = [r.split("\t") for r in path.read_text().splitlines()]
+        assert rows[0] == [id_col, *pcs] and len(rows) == n + 1
+        assert np.isfinite(np.array([r[1:] for r in rows[1:]], dtype=float)).all()
